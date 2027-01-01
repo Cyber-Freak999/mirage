@@ -1,6 +1,7 @@
 """Flask API for real-time intrusion detection scoring."""
 
 import hmac
+import json
 import logging
 import os
 import time
@@ -21,6 +22,22 @@ _model_version: str = "unknown"
 
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 DASHBOARD_DB = DATA_DIR / "dashboard.db"
+CHAMPION_META_PATH = DATA_DIR / "models" / "champion.json"
+
+
+def _champion_version_on_disk() -> str | None:
+    """Read the champion version id from disk without loading the full model.
+
+    Used by ``get_model()`` to detect when the retrainer has promoted a new
+    champion on the shared volume, so the API can auto-reload it.
+    """
+    try:
+        with open(CHAMPION_META_PATH) as f:
+            meta = json.load(f)
+        version_id = meta.get("version_id")
+        return version_id if isinstance(version_id, str) else None
+    except (FileNotFoundError, json.JSONDecodeError, KeyError):
+        return None
 
 
 def log_score(score: float, prediction: int, model_version: str):
@@ -76,6 +93,12 @@ def require_api_key(view):
 
 def get_model() -> StackingEnsemble | None:
     global _model, _model_version
+    # Auto-reload when the retrainer promotes a new champion on the shared volume.
+    disk_version = _champion_version_on_disk()
+    if _model is not None and disk_version is not None and disk_version != _model_version:
+        logger.info(f"Champion version changed on disk ({_model_version} -> {disk_version}); reloading")
+        _model = None
+
     if _model is None:
         try:
             _model = load_model("champion")

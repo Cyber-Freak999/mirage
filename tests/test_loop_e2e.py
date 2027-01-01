@@ -17,6 +17,7 @@ def loop_env(tmp_path, monkeypatch):
     import app.retrain.champion_challenger as cc_mod
     import app.retrain.drift as drift_mod
     import app.retrain.review_gate as review_mod
+    import app.retrain.scheduler as sched_mod
 
     models = tmp_path / "models"
     models.mkdir()
@@ -29,6 +30,7 @@ def loop_env(tmp_path, monkeypatch):
     monkeypatch.setattr(drift_mod, "DRIFT_DB", tmp_path / "drift.db")
     monkeypatch.setattr(drift_mod, "REFERENCE_DIR", reference)
     monkeypatch.setattr(review_mod, "REVIEW_DB", tmp_path / "review.db")
+    monkeypatch.setattr(sched_mod, "SCHEDULER_DB", tmp_path / "scheduler.db")
     return tmp_path
 
 
