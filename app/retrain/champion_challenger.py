@@ -300,12 +300,16 @@ def run_full_retrain(
     cicids_sample: float = 1.0,
     unsw_sample: float = 1.0,
     random_state: int = 42,
+    web_benign_data: Path | None = None,
 ) -> tuple[StackingEnsemble, ValidationResult]:
     """Run full retraining pipeline: train challenger, validate, promote if better.
 
     Public rows that exactly match a held-out validation row (by float32-byte
     hash) are dropped before training so the validation set can never leak into
-    the challenger's training matrix.
+    the challenger's training matrix. Optional labelled benign web requests
+    (from a JSONL file produced by the web dataset loader) are added as
+    label-0 rows so the model sees fresh benign traffic beyond the frozen
+    public datasets.
 
     Args:
         X_new: New honeypot feature matrix (attack-only, label 1).
@@ -316,15 +320,20 @@ def run_full_retrain(
         cicids_sample: Fraction of CICIDS2017 rows to load (cap for small hosts).
         unsw_sample: Fraction of UNSW-NB15 rows to load (cap for small hosts).
         random_state: Seed for sampling, splitting, and training.
+        web_benign_data: Optional path to a JSONL file of labelled benign web
+            requests (label 0) to include in training.
 
     Raises:
         FileNotFoundError: If the held-out validation set does not exist.
     """
     from ..model.ensemble import train_initial_model
+    from ..schema.web_dataset import load_web_dataset, web_rows_to_features
 
     # The validation set is the fixed gate; it must exist before training.
     X_val, y_val = load_validation_set()
 
+    X_parts: list[np.ndarray]
+    y_parts: list[np.ndarray]
     if cicids_dir and cicids_dir.exists() or unsw_dir and unsw_dir.exists():
         X_public, y_public = load_combined_datasets(cicids_dir, unsw_dir, cicids_sample, unsw_sample)
 
@@ -336,13 +345,38 @@ def run_full_retrain(
         y_public = y_public[keep_mask]
         logger.info(f"Dropped {dropped} public row(s) matching held-out validation vectors")
 
-        X_combined = np.vstack([X_public, X_new])
-        y_combined = np.concatenate([y_public, y_new])
+        assert X_public is not None and y_public is not None
+        X_parts = [X_public, X_new]
+        y_parts = [y_public, y_new]
     else:
-        X_combined = X_new
-        y_combined = y_new
+        X_parts = [X_new]
+        y_parts = [y_new]
 
-    logger.info(f"Retraining on {len(X_combined)} total samples ({y_combined.sum()} attacks)")
+    # Add labelled benign web requests as label-0 rows.
+    web_benign_count = 0
+    if web_benign_data is not None:
+        web_reqs = load_web_dataset(web_benign_data)
+        X_web, y_web, _groups = web_rows_to_features(web_reqs)
+        if len(X_web):
+            X_parts.append(X_web)
+            y_parts.append(y_web)
+            web_benign_count = int((y_web == 0).sum())
+            logger.info(f"Added {len(X_web)} web benign row(s) from {web_benign_data}")
+
+    X_combined = np.vstack(X_parts)
+    y_combined = np.concatenate(y_parts)
+
+    public_benign = int((y_public == 0).sum()) if y_public is not None else 0
+    public_attacks = int((y_public == 1).sum()) if y_public is not None else 0
+    honeypot_attacks = int(y_new.sum())
+    total_benign = int((y_combined == 0).sum())
+    total_attacks = int(y_combined.sum())
+    logger.info(
+        f"Retraining on {len(X_combined)} total samples "
+        f"({total_benign} benign / {total_attacks} attacks): "
+        f"public {public_benign} benign + {public_attacks} attacks, "
+        f"honeypot {honeypot_attacks} attacks, web {web_benign_count} benign"
+    )
 
     challenger = train_initial_model(X_combined, y_combined, k_folds=k_folds, random_state=random_state)
 
