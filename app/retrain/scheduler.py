@@ -381,6 +381,11 @@ class RetrainingScheduler:
             reload_model()
             logger.info("Model reloaded after promotion")
 
+            # Reload the drift reference from disk so drift detection compares
+            # against the newly promoted champion's training matrix.
+            self.drift_monitor.load_reference()
+            logger.info("Drift reference reloaded from disk after promotion")
+
         return result
 
     def get_status(self) -> dict:
