@@ -286,6 +286,11 @@ class ChampionChallenger:
         return [ValidationResult.from_row(row) for row in rows]
 
 
+def _row_hash(row: np.ndarray) -> int:
+    """Hash a feature row's float32 bytes for exact-match comparison."""
+    return hash(np.ascontiguousarray(row, dtype=np.float32).tobytes())
+
+
 def run_full_retrain(
     X_new: np.ndarray,
     y_new: np.ndarray,
@@ -298,6 +303,10 @@ def run_full_retrain(
 ) -> tuple[StackingEnsemble, ValidationResult]:
     """Run full retraining pipeline: train challenger, validate, promote if better.
 
+    Public rows that exactly match a held-out validation row (by float32-byte
+    hash) are dropped before training so the validation set can never leak into
+    the challenger's training matrix.
+
     Args:
         X_new: New honeypot feature matrix (attack-only, label 1).
         y_new: Labels for the new data.
@@ -307,11 +316,26 @@ def run_full_retrain(
         cicids_sample: Fraction of CICIDS2017 rows to load (cap for small hosts).
         unsw_sample: Fraction of UNSW-NB15 rows to load (cap for small hosts).
         random_state: Seed for sampling, splitting, and training.
+
+    Raises:
+        FileNotFoundError: If the held-out validation set does not exist.
     """
     from ..model.ensemble import train_initial_model
 
+    # The validation set is the fixed gate; it must exist before training.
+    X_val, y_val = load_validation_set()
+
     if cicids_dir and cicids_dir.exists() or unsw_dir and unsw_dir.exists():
         X_public, y_public = load_combined_datasets(cicids_dir, unsw_dir, cicids_sample, unsw_sample)
+
+        # Drop public rows whose feature vector matches any validation row.
+        val_hashes = {_row_hash(row) for row in X_val}
+        keep_mask = np.array([_row_hash(row) not in val_hashes for row in X_public], dtype=bool)
+        dropped = int((~keep_mask).sum())
+        X_public = X_public[keep_mask]
+        y_public = y_public[keep_mask]
+        logger.info(f"Dropped {dropped} public row(s) matching held-out validation vectors")
+
         X_combined = np.vstack([X_public, X_new])
         y_combined = np.concatenate([y_public, y_new])
     else:
