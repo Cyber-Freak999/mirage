@@ -349,4 +349,17 @@ def run_full_retrain(
     validator = ChampionChallenger()
     result = validator.validate(challenger)
 
+    if result.promoted:
+        # After promotion, set the drift reference from the new training matrix
+        # so drift detection compares against the current champion's data.
+        from ..retrain.drift import DriftMonitor
+        from ..schema.features import FEATURE_NAMES
+
+        try:
+            importance = challenger.get_feature_importance() or {}
+        except AttributeError:
+            importance = {}
+        DriftMonitor(top_k_features=8).set_reference(X_combined, FEATURE_NAMES, importance)
+        logger.info("Persisted drift reference from new training matrix")
+
     return challenger, result
