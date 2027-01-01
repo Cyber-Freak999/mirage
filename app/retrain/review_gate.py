@@ -21,6 +21,7 @@ class ReviewStatus(Enum):
     REJECTED = "rejected"
     AUTO_PROCEEDED = "auto_proceeded"
     DONE = "done"
+    FAILED = "failed"
 
 
 @dataclass
@@ -291,6 +292,41 @@ class ReviewGate:
             (
                 ReviewStatus.DONE.value,
                 time.time(),
+                review_id,
+                ReviewStatus.APPROVED.value,
+                ReviewStatus.AUTO_PROCEEDED.value,
+            ),
+        )
+        conn.commit()
+        updated = cursor.rowcount > 0
+        conn.close()
+        return updated
+
+    def mark_failed(self, review_id: int, error: str) -> bool:
+        """Mark a review as failed after retraining raised an exception.
+
+        Prevents the scheduler sweep from retrying the same failed review.
+        Only transitions from approved/auto_proceeded states.
+
+        Args:
+            review_id: ID of the review that failed.
+            error: Error message to record in review_notes.
+
+        Returns:
+            True if the row was transitioned.
+        """
+        conn = sqlite3.connect(str(REVIEW_DB))
+        conn.execute("PRAGMA journal_mode=WAL")
+        cursor = conn.execute(
+            """
+            UPDATE review_queue
+            SET status = ?, review_timestamp = ?, review_notes = ?
+            WHERE id = ? AND status IN (?, ?)
+            """,
+            (
+                ReviewStatus.FAILED.value,
+                time.time(),
+                f"Retraining failed: {error}",
                 review_id,
                 ReviewStatus.APPROVED.value,
                 ReviewStatus.AUTO_PROCEEDED.value,
