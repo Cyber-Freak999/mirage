@@ -63,7 +63,7 @@ def test_run_full_retrain_includes_web_benign_data(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cc_mod, "load_combined_datasets", fake_load)
     monkeypatch.setattr("app.model.ensemble.train_initial_model", fake_train)
-    monkeypatch.setattr(cc_mod.ChampionChallenger, "validate", lambda self, c: _result())
+    monkeypatch.setattr(cc_mod.ChampionChallenger, "validate", lambda self, c, **kwargs: _result())
 
     (tmp_path / "cicids").mkdir()
     (tmp_path / "unsw").mkdir()
