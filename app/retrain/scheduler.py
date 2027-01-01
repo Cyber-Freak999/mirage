@@ -335,9 +335,13 @@ class RetrainingScheduler:
             if not self.review_gate.should_proceed(review.id):
                 continue
             logger.info(f"Sweep: retraining for review {review.id} (status auto-proceeded or approved)")
-            self.process_review(review.id, approved=True, reviewer="system-sweep")
-            self.review_gate.mark_done(review.id)
-            processed.append(review.id)
+            try:
+                self.process_review(review.id, approved=True, reviewer="system-sweep")
+                self.review_gate.mark_done(review.id)
+                processed.append(review.id)
+            except Exception as exc:
+                logger.exception(f"Retraining failed for review {review.id}")
+                self.review_gate.mark_failed(review.id, str(exc))
         return processed
 
     def process_review(self, review_id: int, approved: bool, reviewer: str = "system") -> ValidationResult | None:
