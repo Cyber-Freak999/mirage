@@ -115,6 +115,7 @@ class RetrainingScheduler:
 
     def _load_state(self):
         """Load persisted scheduler state (check time, processed row, sample count)."""
+        SCHEDULER_DB.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(SCHEDULER_DB))
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(
