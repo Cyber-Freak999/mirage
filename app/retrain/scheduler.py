@@ -36,6 +36,7 @@ class RetrainingConfig:
     psi_threshold: float = 0.25
     top_k_features: int = 8
     review_timeout_hours: int = 72
+    auto_proceed: bool = False
     k_folds: int = 5
     cicids_dir: Path | None = None
     unsw_dir: Path | None = None
@@ -53,7 +54,7 @@ class RetrainingScheduler:
             top_k_features=config.top_k_features,
             min_samples=config.min_samples,
         )
-        self.review_gate = ReviewGate(timeout_hours=config.review_timeout_hours)
+        self.review_gate = ReviewGate(timeout_hours=config.review_timeout_hours, auto_proceed=config.auto_proceed)
         self.validator = ChampionChallenger()
 
         self._scheduler: BackgroundScheduler | None = None
