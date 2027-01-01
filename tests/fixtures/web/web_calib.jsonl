@@ -1,0 +1,4 @@
+{"method": "GET", "path": "/search", "query_string": "q=hello+world", "headers": {"user-agent": "Mozilla/5.0", "accept": "text/html"}, "body": "", "label": 0, "source": "honeypot-benign", "group": "benign-search"}
+{"method": "GET", "path": "/search", "query_string": "q=weather+forecast", "headers": {"user-agent": "Mozilla/5.0", "accept": "text/html"}, "body": "", "label": 0, "source": "honeypot-benign", "group": "benign-search"}
+{"method": "POST", "path": "/upload", "query_string": "", "headers": {"user-agent": "Mozilla/5.0", "content-type": "multipart/form-data"}, "body": "filename=document.pdf&content=normal+document+content", "label": 0, "source": "honeypot-benign", "group": "benign-upload"}
+{"method": "POST", "path": "/upload", "query_string": "", "headers": {"user-agent": "Mozilla/5.0", "content-type": "multipart/form-data"}, "body": "filename=report.txt&content=quarterly+report+data", "label": 0, "source": "honeypot-benign", "group": "benign-upload"}
