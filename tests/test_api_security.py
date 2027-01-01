@@ -1,8 +1,16 @@
 """Tests for API hardening: key auth, error hygiene, body limits, rate limiting."""
 
+from pathlib import Path
+
 import pytest
 
 from app import create_app
+
+_CHAMPION_MODEL = Path(__file__).resolve().parent.parent / "data" / "models" / "champion.pkl"
+requires_champion = pytest.mark.skipif(
+    not _CHAMPION_MODEL.exists(),
+    reason="No champion model trained; scoring tests require data/raw/ datasets",
+)
 
 
 @pytest.fixture
@@ -39,6 +47,7 @@ def test_reload_with_correct_key_reloads(client, monkeypatch) -> None:
         assert "Traceback" not in resp.get_data(as_text=True)
 
 
+@requires_champion
 def test_score_error_hides_internals(client) -> None:
     """Scoring failures return a generic message, not exception strings."""
     resp = client.post("/api/score", json={"method": "GET", "path": "/", "headers": "not-a-dict", "body": ""})
@@ -48,6 +57,7 @@ def test_score_error_hides_internals(client) -> None:
     assert "AttributeError" not in resp.get_data(as_text=True)
 
 
+@requires_champion
 def test_score_shape_unchanged(client) -> None:
     """Successful scores keep the documented response shape."""
     resp = client.post(
@@ -66,6 +76,7 @@ def test_score_shape_unchanged(client) -> None:
     }
 
 
+@requires_champion
 def test_oversize_body_rejected(client) -> None:
     """Bodies over MAX_CONTENT_LENGTH get 413."""
     big = "x" * (2 * 1024 * 1024)
@@ -99,6 +110,7 @@ def test_honeypot_rate_limit_logs_everything(client, tmp_path, monkeypatch) -> N
     assert count == 8
 
 
+@requires_champion
 def test_score_is_logged_for_dashboard(client, tmp_path, monkeypatch) -> None:
     """Each /api/score call appends a row to the dashboard score log."""
     import sqlite3
