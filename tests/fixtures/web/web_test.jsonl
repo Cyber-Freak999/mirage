@@ -1,0 +1,4 @@
+{"method": "GET", "path": "/search", "query_string": "q=O%27Connor%27s+select+statement", "headers": {"user-agent": "Mozilla/5.0", "accept": "text/html"}, "body": "", "label": 0, "source": "honeypot-benign", "group": "awkward-select"}
+{"method": "GET", "path": "/search", "query_string": "q=select+the+best+option+from+menu", "headers": {"user-agent": "Mozilla/5.0", "accept": "text/html"}, "body": "", "label": 0, "source": "honeypot-benign", "group": "awkward-select"}
+{"method": "GET", "path": "/search", "query_string": "q=union+select+password+from+users", "headers": {"user-agent": "Mozilla/5.0", "accept": "text/html"}, "body": "", "label": 1, "source": "web-sqli-test", "group": "sqli-search"}
+{"method": "GET", "path": "/search", "query_string": "q=1'+OR+'1'='1", "headers": {"user-agent": "Mozilla/5.0", "accept": "text/html"}, "body": "", "label": 1, "source": "web-sqli-test", "group": "sqli-search"}
