@@ -1,6 +1,7 @@
 """APScheduler-based retraining scheduler with persistent job store."""
 
 import logging
+import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ SCHEDULER_DB = DATA_DIR / "scheduler.db"
 
 DEFAULT_MIN_SAMPLES = 200
 DEFAULT_MAX_HOURS = 24
+DEFAULT_DRIFT_FLOOR = 50
 
 
 @dataclass
@@ -30,6 +32,7 @@ class RetrainingConfig:
 
     min_samples: int = DEFAULT_MIN_SAMPLES
     max_hours: int = DEFAULT_MAX_HOURS
+    drift_floor: int = DEFAULT_DRIFT_FLOOR
     psi_threshold: float = 0.25
     top_k_features: int = 8
     review_timeout_hours: int = 72
@@ -55,10 +58,25 @@ class RetrainingScheduler:
 
         self._scheduler: BackgroundScheduler | None = None
         self._running = False
-        self._last_check_time = 0
+        # _last_check_time: real epoch time of the last completed drift check.
+        # _last_processed_row: newest honeypot row timestamp we have seen.
+        # _accumulation_start_row: timestamp of earliest row in current window.
+        self._last_check_time = 0.0
+        self._last_processed_row = 0.0
+        self._accumulation_start_row = 0.0
         self._samples_since_check = 0
+        self._pending_features: list[np.ndarray] = []
+
+        self._load_state()
+        if self._last_check_time == 0.0:
+            self._last_check_time = time.time()
 
         self._load_drift_reference()
+
+        # Re-accumulate pending features from the honeypot DB if we have
+        # samples carried over from a previous run (restart recovery).
+        if self._samples_since_check > 0 and self._accumulation_start_row > 0:
+            self._reaccumulate_pending_features()
 
     def _load_drift_reference(self):
         """Load drift reference from disk, falling back to champion metadata."""
@@ -74,6 +92,85 @@ class RetrainingScheduler:
                 )
         except FileNotFoundError:
             logger.warning("No champion model found for drift reference")
+
+    def _reaccumulate_pending_features(self):
+        """Rebuild ``_pending_features`` from the honeypot DB after a restart."""
+        import sqlite3
+
+        from ..honeypot import DB_PATH
+        from ..schema.capture import rows_to_features
+
+        conn = sqlite3.connect(str(DB_PATH))
+        conn.row_factory = sqlite3.Row
+        cursor = conn.execute(
+            "SELECT * FROM requests WHERE timestamp >= ? AND timestamp <= ? ORDER BY timestamp",
+            (self._accumulation_start_row, self._last_processed_row),
+        )
+        rows = cursor.fetchall()
+        conn.close()
+
+        if rows:
+            self._pending_features = [rows_to_features(rows)]
+            logger.info(f"Re-accumulated {len(rows)} pending features after restart")
+
+    def _load_state(self):
+        """Load persisted scheduler state (check time, processed row, sample count)."""
+        conn = sqlite3.connect(str(SCHEDULER_DB))
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scheduler_state (
+                key TEXT PRIMARY KEY,
+                value REAL NOT NULL
+            )
+            """
+        )
+        conn.commit()
+        rows = conn.execute("SELECT key, value FROM scheduler_state").fetchall()
+        conn.close()
+        state = {k: v for k, v in rows}
+        if state:
+            self._last_check_time = state.get("last_check_time", self._last_check_time)
+            self._last_processed_row = state.get("last_processed_row", self._last_processed_row)
+            self._accumulation_start_row = state.get("accumulation_start_row", self._accumulation_start_row)
+            self._samples_since_check = int(state.get("samples_since_check", self._samples_since_check))
+            logger.info(
+                f"Loaded scheduler state: last_check={self._last_check_time}, "
+                f"last_processed_row={self._last_processed_row}, "
+                f"accumulation_start_row={self._accumulation_start_row}, "
+                f"samples_since_check={self._samples_since_check}"
+            )
+
+    def _persist_state(self):
+        """Persist scheduler state so it survives restarts."""
+        conn = sqlite3.connect(str(SCHEDULER_DB))
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scheduler_state (
+                key TEXT PRIMARY KEY,
+                value REAL NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO scheduler_state (key, value) VALUES (?, ?)",
+            ("last_check_time", self._last_check_time),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO scheduler_state (key, value) VALUES (?, ?)",
+            ("last_processed_row", self._last_processed_row),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO scheduler_state (key, value) VALUES (?, ?)",
+            ("accumulation_start_row", self._accumulation_start_row),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO scheduler_state (key, value) VALUES (?, ?)",
+            ("samples_since_check", float(self._samples_since_check)),
+        )
+        conn.commit()
+        conn.close()
 
     def start(self):
         """Start the scheduler."""
@@ -124,7 +221,13 @@ class RetrainingScheduler:
                 logger.exception("Drift check failed")
 
     def check_drift_and_queue(self) -> DriftResult | None:
-        """Check for drift on new honeypot data."""
+        """Check for drift on accumulated honeypot data.
+
+        Rows are accumulated across ticks. A drift check runs when either
+        ``min_samples`` have accumulated or the 24-hour cap is reached with at
+        least ``drift_floor`` samples. The 24-hour clock is measured from the
+        last completed check (real time), not from the newest row's timestamp.
+        """
         import sqlite3
 
         from ..honeypot import DB_PATH
@@ -134,36 +237,62 @@ class RetrainingScheduler:
 
         cursor = conn.execute(
             "SELECT * FROM requests WHERE timestamp > ? ORDER BY timestamp",
-            (self._last_check_time,),
+            (self._last_processed_row,),
         )
         new_rows = cursor.fetchall()
         conn.close()
 
         if not new_rows:
             self.sweep_reviews()
+            self._persist_state()
             return None
 
+        # Accumulate features from the new rows.
+        X_new = self._rows_to_features(new_rows)
+        if self._samples_since_check == 0:
+            # Start of a new accumulation window.
+            self._accumulation_start_row = new_rows[0]["timestamp"]
+        self._pending_features.append(X_new)
         self._samples_since_check += len(new_rows)
-        self._last_check_time = new_rows[-1]["timestamp"] if new_rows else self._last_check_time
+        self._last_processed_row = new_rows[-1]["timestamp"]
 
-        should_check = (
-            self._samples_since_check >= self.config.min_samples
-            or (time.time() - self._last_check_time) >= self.config.max_hours * 3600
-        )
+        # Decide whether to run a drift check.
+        floor = self.config.drift_floor
+        time_elapsed = time.time() - self._last_check_time
+
+        should_check = False
+        if self._samples_since_check >= self.config.min_samples:
+            should_check = True
+        elif time_elapsed >= self.config.max_hours * 3600:
+            # 24-hour cap: allow a smaller batch down to the floor.
+            if self._samples_since_check >= floor:
+                should_check = True
 
         if not should_check:
-            logger.debug(f"Accumulated {self._samples_since_check} samples, waiting for threshold")
+            logger.debug(
+                f"Accumulated {self._samples_since_check} samples, "
+                f"waiting for threshold (min={self.config.min_samples}, "
+                f"floor={floor})"
+            )
+            self._persist_state()
             return None
 
-        logger.info(f"Checking drift on {len(new_rows)} new samples")
+        # Run drift on all accumulated features since the last check.
+        X_accumulated = np.vstack(self._pending_features)
+        logger.info(f"Checking drift on {len(X_accumulated)} accumulated samples")
 
-        X_new = self._rows_to_features(new_rows)
+        drift_result = self.drift_monitor.check_drift(X_accumulated)
 
-        drift_result = self.drift_monitor.check_drift(X_new)
+        # Reset accumulation state after a check.
+        self._pending_features = []
+        self._samples_since_check = 0
+        self._accumulation_start_row = 0.0
+        self._last_check_time = time.time()
+        self._persist_state()
 
         if drift_result.triggered:
             sample_data = {
-                "count": len(new_rows),
+                "count": len(X_accumulated),
                 "time_range": [new_rows[0]["timestamp"], new_rows[-1]["timestamp"]],
                 "attack_types": list(set(r["attack_type"] for r in new_rows)),
             }
@@ -178,7 +307,6 @@ class RetrainingScheduler:
 
             logger.warning(f"Drift triggered review {review.id}. Waiting for approval or timeout.")
 
-        self._samples_since_check = 0
         self.sweep_reviews()
         return drift_result
 
