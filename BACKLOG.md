@@ -86,7 +86,22 @@ Status: `[x]` done, `[ ]` not done, `[~]` partial, `[c]` blocked, `--` removed/m
 
 ### Monitor-only
 
-- `--` **"Benign" class frozen from public datasets.** `docs` | monitor — by design; retraining only sees captured honeypot (attack-only) + public data, so drift detection is the only adaptive lever on benigns. Revisit if a benign-capture source is added (e.g. mirroring real traffic to a twin service).
+- `[x]` **"Benign" class frozen from public datasets.** `docs` | monitor — mitigated by Phase 2.2: `run_full_retrain()` accepts `web_benign_data` to include labelled benign web requests as label-0 rows in training. Revisit if a dedicated benign-capture source is added.
+
+### Completed — Retraining Trustworthiness (Phase 1)
+
+- `[x]` **1.1 Validation rows dropped from retraining.** `app` | `must` — `run_full_retrain()` drops public rows matching validation vectors (float32-byte hash), logs count, fails if validation set missing. Commit: `fix: drop validation rows from retraining training matrix` (`1232cbf`). Test: `tests/test_champion_challenger.py`.
+- `[x]` **1.2 Drift check accumulation + persistence + floor.** `app` | `must` — `check_drift_and_queue()` tracks `last_processed_row` separately from `last_check_time`, accumulates features across ticks, persists state to `scheduler.db`, supports `drift_floor` (default 50). Commit: `fix: scheduler accumulates drift rows across ticks, persists state, supports floor` (`4aaf172`). Test: `tests/test_scheduler.py`.
+- `[x]` **1.3 API auto-reloads champion on version change.** `app` | `must` — `get_model()` checks `champion.json` version id on disk and reloads when changed. Commit: `fix: API auto-reloads champion when version changes on shared volume` (`45bd6aa`). Test: `tests/test_api_model_reload.py`.
+- `[x]` **1.4 Drift reference refreshed after promotion.** `app` | `must` — `run_full_retrain()` persists drift reference from new training matrix after promotion; scheduler reloads it in `process_review`. Commit: `fix: drift reference refreshed from new training matrix after promotion` (`3c4a26e`). Test: `tests/test_retrain_drift_reference.py`.
+- `[x]` **1.5 Timed-out reviews stay pending (no auto-retrain).** `app` | `must` — `auto_proceed` added to `RetrainingConfig` (default `False`) and passed to `ReviewGate`. Timed-out reviews stay PENDING. Commit: `fix: timed-out reviews stay pending unless auto_proceed is enabled` (`2ca8cfd`). Test: `tests/test_review_auto_proceed.py`.
+- `[x]` **1.6 Failed retrain marked FAILED, not retried.** `app` | `must` — `sweep_reviews()` catches exceptions, marks review FAILED with error message, does not retry. Adds `FAILED` status and `mark_failed()`. Commit: `fix: failed retrain is marked FAILED and not retried` (`fe4cde7`). Test: `tests/test_retrain_failure.py`.
+
+### Completed — Web-based Promotion Gate (Phase 2)
+
+- `[x]` **2.1 Labelled web test set loader + grouped split.** `app`/`tests` | `must` — `app/schema/web_dataset.py` with JSONL loader, `extract_features`-based conversion, `split_by_group()`. Sample fixtures in `tests/fixtures/web/` covering benign (incl. awkward apostrophe/select), SQLi, and RCE across honeypot routes, split into train/calib/test with no group overlap. Commit: `feat: labelled web dataset loader with grouped split` (`6a4b8ec`). Test: `tests/test_web_dataset.py`.
+- `[x]` **2.2 Benign web training data in retraining.** `app` | `must` — `run_full_retrain()` accepts `web_benign_data` path, adds label-0 rows, logs source/class breakdown. Commit: `feat: benign web training data included in retraining` (`1918fd4`). Test: `tests/test_web_benign_training.py`.
+- `[x]` **2.3 Web-gated promotion gate with configurable thresholds.** `app` | `must` — `PromotionConfig` with proposal thresholds (public F1 tolerance 0.01, web attack recall ≥ 0.90, web benign FPR ≤ 0.05, web F1 ≥ champion's). `validate()` calibrates on calibration data, evaluates on public validation + web test, rejects when web test missing. Saves all metrics + reason to `validation.db`. Commit: `feat: web-gated promotion gate with configurable thresholds` (`a334598`). Test: `tests/test_champion_challenger.py`, `tests/test_web_benign_training.py`.
 
 ### Deferred — post-release follow-ups (all work items done; these need time, hardware, or humans)
 

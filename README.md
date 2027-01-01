@@ -112,9 +112,10 @@ tests/           Unit tests
 
 ## Known Limitations
 
-- **Benign-class staleness** — all benign training examples come from the public datasets (honeypot traffic is 100% attack by design), so the model's notion of "benign" is frozen to when those datasets were collected. Only the attack side adapts over time.
+- **Benign-class staleness** — all benign training examples come from the public datasets (honeypot traffic is 100% attack by design), so the model's notion of "benign" is frozen to when those datasets were collected. Only the attack side adapts over time. **Mitigation:** labelled benign web requests can be added to retraining via the `web_benign_data` parameter to `run_full_retrain()` (see Phase 2.2 of the retraining trustworthiness work).
 - **Adversarial evasion** — no adversarial training is performed. A motivated attacker who can observe the model's features may eventually shape payloads to evade detection.
 - **Drift-trigger blind spots** — drift monitoring tracks only the top 5-8 features by importance; drift in untracked features, or degradation visible only in prediction confidence, won't fire the trigger.
+- **Review timeout** — timed-out reviews stay PENDING by default (`auto_proceed=False`) and require a human decision before retraining. Set `auto_proceed=True` in `RetrainingConfig` to restore the previous 72-hour auto-proceed behavior.
 
 ## Datasets
 
@@ -144,3 +145,22 @@ Artifacts live under gitignored `data/`, so nothing gets committed.
 ## Legal & Ethics
 
 Mirage is a defensive honeypot for security research. It logs traffic (including source IPs) and uses captured data for model training. Public deployment should include a visible notice (e.g., `security.txt`) disclosing the honeypot's nature, log retention practices, and research-only usage. This project does not constitute legal advice; consult someone knowledgeable about local law (e.g., Nigeria's Cybercrimes Act 2015) before public deployment.
+
+## Retraining Trustworthiness
+
+Automatic retraining is gated by several trustworthiness controls:
+
+1. **No validation leakage** — public rows matching held-out validation vectors (by float32-byte hash) are dropped before challenger training. `run_full_retrain()` fails if the validation set is missing.
+2. **Drift check accumulation** — drift rows accumulate across scheduler ticks; the 24-hour clock measures from the last completed check (not the newest row). A configurable floor (default 50) allows smaller batches at the cap. State persists across restarts.
+3. **API auto-reload** — the API detects champion version changes on the shared volume and reloads automatically, so separate API/retrainer containers always serve the live champion.
+4. **Drift reference refresh** — after promotion, the drift reference is rebuilt from the new training matrix, and the running scheduler reloads it from disk.
+5. **No auto-retrain on timeout** — timed-out reviews stay PENDING (`auto_proceed=False`) and require human approval.
+6. **Failed retrain isolation** — a failed retrain marks the review FAILED and is not retried automatically.
+7. **Web-gated promotion** — the challenger must pass web-based metrics (attack recall ≥ 0.90, benign FPR ≤ 0.05, web F1 ≥ champion's) in addition to public-set F1. Thresholds are configurable via `PromotionConfig`.
+
+## Logo
+
+The project logo is available in multiple variants under `docs/`:
+- `docs/mirage-high-resolution-logo.png` — 2000×2000 full-color logo
+- `docs/mirage-logo-readme-400x400.png` — 400×400 optimized for README (transparent background)
+- `docs/mirage-cover-1600x840.png` — 1600×840 cover photo for articles (white background, centered logo)
