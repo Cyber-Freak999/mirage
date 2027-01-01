@@ -89,8 +89,9 @@ def init_review_db():
 class ReviewGate:
     """Manages human review queue for drift-triggered retraining."""
 
-    def __init__(self, timeout_hours: int = REVIEW_TIMEOUT_HOURS):
+    def __init__(self, timeout_hours: int = REVIEW_TIMEOUT_HOURS, auto_proceed: bool = False):
         self.timeout_hours = timeout_hours
+        self.auto_proceed = auto_proceed
         init_review_db()
 
     def create_review(
@@ -222,7 +223,14 @@ class ReviewGate:
         return updated
 
     def _check_timeouts(self):
-        """Auto-proceed reviews that have timed out."""
+        """Auto-proceed reviews that have timed out, if auto_proceed is enabled.
+
+        When auto_proceed is False (default), timed-out reviews stay PENDING
+        and require a human decision before retraining can proceed.
+        """
+        if not self.auto_proceed:
+            return
+
         timeout_seconds = self.timeout_hours * 3600
         cutoff = time.time() - timeout_seconds
 
@@ -237,7 +245,7 @@ class ReviewGate:
             (
                 ReviewStatus.AUTO_PROCEEDED.value,
                 time.time(),
-                "Auto-proceeded after 72-hour timeout",
+                f"Auto-proceeded after {self.timeout_hours}-hour timeout",
                 ReviewStatus.PENDING.value,
                 cutoff,
             ),
