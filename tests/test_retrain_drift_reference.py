@@ -74,7 +74,9 @@ def test_run_full_retrain_sets_drift_reference_after_promotion(ref_env, tmp_path
     (tmp_path / "unsw").mkdir()
 
     # Stub validation to always promote.
-    monkeypatch.setattr(cc_mod.ChampionChallenger, "validate", lambda self, challenger: _promoted_result(challenger))
+    monkeypatch.setattr(
+        cc_mod.ChampionChallenger, "validate", lambda self, challenger, **kwargs: _promoted_result(challenger)
+    )
 
     run_full_retrain(X_new, y_new, cicids_dir=tmp_path / "cicids", unsw_dir=tmp_path / "unsw")
 
@@ -114,7 +116,9 @@ def test_scheduler_reloads_reference_after_promotion(ref_env, tmp_path, monkeypa
     (tmp_path / "cicids").mkdir()
     (tmp_path / "unsw").mkdir()
 
-    monkeypatch.setattr(cc_mod.ChampionChallenger, "validate", lambda self, challenger: _promoted_result(challenger))
+    monkeypatch.setattr(
+        cc_mod.ChampionChallenger, "validate", lambda self, challenger, **kwargs: _promoted_result(challenger)
+    )
 
     # Create scheduler with reference from old champion's training data.
     scheduler = sched_mod.RetrainingScheduler(sched_mod.RetrainingConfig(min_samples=50, k_folds=2))

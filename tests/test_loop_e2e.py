@@ -172,5 +172,7 @@ def test_should_promote_tie_and_loss() -> None:
     from app.retrain.champion_challenger import ChampionChallenger
 
     gate = ChampionChallenger()
-    assert gate._should_promote({"f1": 0.5}, {"f1": 0.5}) is True
-    assert gate._should_promote({"f1": 0.4}, {"f1": 0.5}) is False
+    promoted, _ = gate._should_promote({"f1": 0.5}, {"f1": 0.5})
+    assert promoted is True
+    promoted, _ = gate._should_promote({"f1": 0.4}, {"f1": 0.5})
+    assert promoted is False

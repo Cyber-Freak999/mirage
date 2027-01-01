@@ -55,7 +55,7 @@ def test_validation_rows_dropped_from_retraining(cc_env, tmp_path, monkeypatch):
     monkeypatch.setattr("app.model.ensemble.train_initial_model", fake_train)
 
     # Stub out validation so we don't need a real champion.
-    monkeypatch.setattr(cc_mod.ChampionChallenger, "validate", lambda self, challenger: _fake_result())
+    monkeypatch.setattr(cc_mod.ChampionChallenger, "validate", lambda self, challenger, **kwargs: _fake_result())
 
     (tmp_path / "cicids").mkdir()
     (tmp_path / "unsw").mkdir()
